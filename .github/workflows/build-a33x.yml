@@ -40,7 +40,7 @@ jobs:
         # Repeat runs reuse already-downloaded .debs instead of fetching them
         # again. The directory is made world-writable above so the cache
         # action (runner user) can restore into this root-owned path.
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /var/cache/apt/archives
           key: apt-archives-${{ runner.os }}-v1
@@ -103,7 +103,7 @@ jobs:
         # builds. Key includes the repo commit so a submodule bump rebuilds
         # once. out/target/a33x/apktool is NOT cached: it is the decode
         # workdir, not the built tool.
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: out/tools/bin
           key: tools-${{ runner.os }}-${{ github.sha }}-v1
