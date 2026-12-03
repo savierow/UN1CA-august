@@ -1,0 +1,163 @@
+name: Build a33x
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build a33x
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+
+      - name: Free disk space (1/3)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+          sudo docker builder prune -a
+
+      - name: Free disk space (2/3)
+        uses: jlumbroso/free-disk-space@main
+        with:
+          preinstalled-runtimes: true
+
+      - name: Free disk space (3/3)
+        uses: rokibhasansagar/slimhub_actions@main
+        with:
+          retain: 'compiler_cmake'
+
+      - name: Prepare apt cache directory
+        run: sudo mkdir -p /var/cache/apt/archives && sudo chmod 777 /var/cache/apt/archives
+
+      - name: Cache apt archives
+        # Repeat runs reuse already-downloaded .debs instead of fetching them
+        # again. The directory is made world-writable above so the cache
+        # action (runner user) can restore into this root-owned path.
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives
+          key: apt-archives-${{ runner.os }}-v1
+
+      - name: Use Azure apt mirror
+        # Always use the Azure archive mirror (GitHub runners live in Azure
+        # datacenters, so this mirror is the fastest and most reliable).
+        # Pinned by user decision, no benchmarking. Ubuntu 24.04 uses the
+        # DEB822 file /etc/apt/sources.list.d/ubuntu.sources, so only the
+        # archive host URI is replaced; security.ubuntu.com is left alone.
+        run: |
+          sudo sed -i -E "s#https?://[a-z0-9.-]*archive\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g" /etc/apt/sources.list.d/ubuntu.sources || true
+          if [ -f /etc/apt/sources.list ]; then
+            sudo sed -i -E "s#https?://[a-z0-9.-]*archive\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g" /etc/apt/sources.list || true
+          fi
+          grep -h "^URIs:" /etc/apt/sources.list.d/ubuntu.sources || true
+
+      - name: Set up build environment
+        run: |
+          sudo apt update
+          DEBIAN_FRONTEND=noninteractive sudo apt install -yq \
+            attr ccache clang ffmpeg libbrotli-dev libbz2-dev \
+            libgtest-dev libprotobuf-dev libunwind-dev libpcre2-dev \
+            libzstd-dev lld protobuf-compiler webp
+          sudo apt install -yq linux-modules-extra-$(uname -r) || sudo apt install -yq linux-modules-extra-azure || echo "linux-modules-extra not available for this kernel, continuing without it"
+          sudo modprobe erofs f2fs || echo "erofs/f2fs modules not loadable, continuing"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo -n "${{ secrets.PLATFORM_KEY_PK8 }}" | base64 --decode > security/unica_platform.pk8
+          echo -n "${{ secrets.PLATFORM_KEY_PEM }}" | base64 --decode > security/unica_platform.x509.pem
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Generate build config
+        run: |
+          source ./buildenv.sh a33x
+          {
+            echo "DEBUG=$DEBUG"
+            echo "SRC_DIR=$SRC_DIR"
+            echo "OUT_DIR=$OUT_DIR"
+            echo "ODIN_DIR=$ODIN_DIR"
+            echo "FW_DIR=$FW_DIR"
+            echo "TOOLS_DIR=$TOOLS_DIR"
+            echo "APKTOOL_DIR=$APKTOOL_DIR"
+            echo "WORK_DIR=$WORK_DIR"
+            echo "TMP_DIR=$TMP_DIR"
+          } >> "$GITHUB_ENV"
+          sed -e "/Automatically/d" -e "s/\"//g" "$OUT_DIR/config.sh" >> "$GITHUB_ENV"
+          echo "$TOOLS_DIR/bin" >> "$GITHUB_PATH"
+
+      - name: Cache built tools
+        # build_dependencies.sh (external/make.sh) skips rebuilding any tool
+        # whose binary already exists in out/tools/bin (CHECK_TOOLS), so a
+        # cache hit skips the apktool/android-tools/erofs-utils/signapk
+        # builds. Key includes the repo commit so a submodule bump rebuilds
+        # once. out/target/a33x/apktool is NOT cached: it is the decode
+        # workdir, not the built tool.
+        uses: actions/cache@v4
+        with:
+          path: out/tools/bin
+          key: tools-${{ runner.os }}-${{ github.sha }}-v1
+
+      - name: Build dependencies
+        run: ./scripts/build_dependencies.sh
+
+      - name: Install asgard-fus for pinned August firmware
+        # download_fw.sh uses asgard (not samloader) to fetch the pinned
+        # August 2026 releases. asgard-fus is installed into the same venv
+        # that build_dependencies.sh created.
+        run: |
+          source "$TOOLS_DIR/venv/bin/activate"
+          pip install asgard-fus==4.2.3
+
+      - name: Download stock firmwares
+        uses: nick-fields/retry@v4
+        with:
+          timeout_minutes: 60
+          max_attempts: 3
+          retry_on: error
+          command: ./scripts/download_fw.sh
+
+      - name: Extract stock firmwares
+        run: ./scripts/extract_fw.sh
+
+      - name: Build ROM
+        run: ./scripts/make_rom.sh -z
+
+      - name: Upload flashable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: UN1CA-a33x
+          path: |
+            out/UN1CA_*.zip
+            out/a33x_*-target_files.zip
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Publish GitHub Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="a33x-3.2.1-$(date -u +%Y%m%d-%H%M)"
+          gh release create "$TAG" out/UN1CA_*.zip out/a33x_*-target_files.zip \
+            --title "UN1CA a33x $TAG" \
+            --notes "Automated UN1CA 3.2.1 build for Galaxy A33 5G (a33x) from ${{ github.sha }}. Signed with test keys."
+
+      - name: Upload build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: UN1CA-a33x-logs
+          path: out/target/a33x/*.log
+          if-no-files-found: ignore
+          retention-days: 7
