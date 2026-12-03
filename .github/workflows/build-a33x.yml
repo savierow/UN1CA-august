@@ -134,7 +134,7 @@ jobs:
         run: ./scripts/make_rom.sh -z
 
       - name: Upload flashable zip
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: UN1CA-a33x
           path: |
@@ -162,7 +162,7 @@ jobs:
 
       - name: Upload build logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: UN1CA-a33x-logs
           path: out/target/a33x/*.log
