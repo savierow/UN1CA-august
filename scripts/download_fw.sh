@@ -113,10 +113,23 @@ PREPARE_SCRIPT "$@"
 for i in "${FIRMWARES[@]}"; do
     PARSE_FIRMWARE_STRING "$i" || exit 1
 
-    LATEST_FIRMWARE="$(GET_LATEST_FIRMWARE "$MODEL" "$CSC")"
-    if [ ! "$LATEST_FIRMWARE" ]; then
-        LOGE "Latest available firmware could not be fetched"
-        exit 1
+    # August pin (UN1CA-august repo only): fetch the specific August 2026
+    # release with asgard. samloader always returns the latest binary
+    # (November), so it cannot fetch August. Versions verified via
+    # asgard history: S22 seq 102, A33 seq 41.
+    case "$MODEL" in
+        SM-S901B) PINNED_FIRMWARE="S901BXXSOGZH3/S901BOXMOGZH3/S901BXXSOGZH3/S901BXXSOGZH3" ;;
+        SM-A336E) PINNED_FIRMWARE="A336EDXSKGZH2/A336EOLEKGZH2/A336EDXSKGZH2/A336EDXSKGZH2" ;;
+        *) PINNED_FIRMWARE="" ;;
+    esac
+    if [ -n "$PINNED_FIRMWARE" ]; then
+        LATEST_FIRMWARE="$PINNED_FIRMWARE"
+    else
+        LATEST_FIRMWARE="$(GET_LATEST_FIRMWARE "$MODEL" "$CSC")"
+        if [ ! "$LATEST_FIRMWARE" ]; then
+            LOGE "Latest available firmware could not be fetched"
+            exit 1
+        fi
     fi
 
     LOG_STEP_IN "- Processing $MODEL firmware with $CSC CSC"
@@ -152,10 +165,15 @@ for i in "${FIRMWARES[@]}"; do
     [ -f "$ODIN_DIR/${MODEL}_${CSC}/.downloaded" ] && rm -rf "$ODIN_DIR/${MODEL}_${CSC}"
     mkdir -p "$ODIN_DIR/${MODEL}_${CSC}"
     # Anan's samloader stores its logs in the current working directory, let's move into OUT_DIR just for this time
-    (
-    cd "$OUT_DIR" || exit 1
-    samloader -m "$MODEL" -r "$CSC" -i "$IMEI" -s "$SERIAL_NO" download -O "$ODIN_DIR/${MODEL}_${CSC}" 1> /dev/null || exit 1
-    )
+    if [ -n "$PINNED_FIRMWARE" ]; then
+        EVAL "asgard download "$MODEL" "$CSC" --firmware "$PINNED_FIRMWARE" --decrypt --resume --output "$ODIN_DIR/${MODEL}_${CSC}"" || exit 1
+        rm -f "$ODIN_DIR/${MODEL}_${CSC}"/*.enc4 "$ODIN_DIR/${MODEL}_${CSC}"/*.resume.json
+    else
+        (
+        cd "$OUT_DIR" || exit 1
+        samloader -m "$MODEL" -r "$CSC" -i "$IMEI" -s "$SERIAL_NO" download -O "$ODIN_DIR/${MODEL}_${CSC}" 1> /dev/null || exit 1
+        )
+    fi
 
     ZIP_FILE="$(find "$ODIN_DIR/${MODEL}_${CSC}" -name "*.zip" | sort -r | head -n 1)"
     if [ ! "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
