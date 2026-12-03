@@ -17,6 +17,15 @@ GET_URL()
 KERNEL_ARCHIVE_URL="$(GET_URL "^UN1CA_Kernel-.*-a33x\.tar$")"
 DTBO_ARCHIVE_URL="$(GET_URL "^UN1CA_DTBO-.*-a33x\.tar$")"
 
+# Fallback ke release yang sudah diketahui bagus kalau lookup API gagal
+# (mis. GitHub API rate limit di runner, bikin URL kosong dan build gagal).
+if [ -z "$KERNEL_ARCHIVE_URL" ]; then
+    KERNEL_ARCHIVE_URL="https://github.com/UN1CA/kernel_samsung_s5e8825/releases/download/UN1CA_Kernel-ffbb2c00f/UN1CA_Kernel-20260801-1845-a33x.tar"
+fi
+if [ -z "$DTBO_ARCHIVE_URL" ]; then
+    DTBO_ARCHIVE_URL="https://github.com/UN1CA/kernel_samsung_s5e8825/releases/download/UN1CA_Kernel-ffbb2c00f/UN1CA_DTBO-20260801-1845-a33x.tar"
+fi
+
 if [ -d "$TMP_DIR" ]; then
     EVAL "rm -rf \"$TMP_DIR\""
 fi
