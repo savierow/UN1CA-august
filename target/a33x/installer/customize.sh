@@ -77,7 +77,13 @@ while IFS= read -r f; do
     fi
 
     unset FILE_NAME LENGTH STORED_HASH CALCULATED_HASH FIRMWARE_DIR
-done < <(find "$TMP_DIR" -type f -name "*.md5")
+# NB: jangan pakai find di sini, urutannya ngacak dan file CP bisa
+# diproses sebelum file BL-nya (waktu itu BL_FIRMWARE_VER masih kosong
+# dan build gagal). File diumpan sesuai urutan TARS, jadi tiap BL
+# selalu diproses sebelum CP pasangannya. Ini penting juga buat a33xks:
+# versi CP-nya (A336NKOSBFYH1) beda dari versi BL-nya (A336NKSSBFYH1),
+# jadi CP harus masuk ke folder yang dibuat BL-nya sendiri.
+done < <(for i in "${TARS[@]}"; do printf '%s\n' "$TMP_DIR/$(basename "$i")"; done)
 
 while IFS= read -r f; do
     LOG "- Decompressing ${f#"$TMP_DIR"/}"
